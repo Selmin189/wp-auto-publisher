@@ -1,92 +1,83 @@
 # WordPress Auto Publisher
 
-Kompletan Python projekat za automatsko preuzimanje članaka sa različitih internet stranica (putem URL linkova koje unosite) i postepeno objavljivanje na vašem **WordPress.org** sajtu putem **WordPress REST API-ja**.
-
-## Mogućnosti
-
-- **Podrška za različite izvore**: Višeslojna ekstrakcija (`trafilatura` + `readability-lxml` + semantički BeautifulSoup fallback) čuva strukturu članka (`h2`–`h4`, pasuse, liste, bold/italic, citate).
-- **Automatsko preuzimanje i upload slika**: Sve relevantne slike iz članka se preuzimaju i šalju u WordPress Media Library, njihovi URL-ovi u tekstu se automatski zamenjuju, a glavna slika (`og:image` ili prva slika) se postavlja kao **Featured Image**.
-- **Postepeno dnevno objavljivanje**: Podrazumevano 10 članaka dnevno u unapred definisanim terminima (npr. od `08:00` do `21:30`).
-- **Zaštita od duplih objava**: Normalizacija URL-ova (uklanjanje `utm_*`, `fbclid`, `www`, kosih crta) + provera duplikata sadržaja putem SHA-256 heša u **SQLite** bazi.
-- **Otpornost na greške**: Ako neki link ne radi ili sajt blokira pristup, članak se označava kao neuspešan, greška se beleži u bazu i `logs/publisher.log`, a program nastavlja sa sledećim linkom.
-- **Jednostavan Web interfejs**: Dnevni unos 10 linkova odjednom, pregled reda, brisanje, ponovni pokušaj, evidencija svih objavljenih članaka sa WordPress URL-ovima i podešavanje rasporeda.
+A complete Python application for extracting articles from multiple websites, publishing clean posts to **WordPress.org** via the **WordPress REST API**, and automatically scheduling teasers (half of the article + link in the first comment) to **SmarterQueue**.
 
 ---
 
-## 1. Priprema na WordPress sajtu (Application Password)
+## Key Features
 
-1. Ulogujte se u svoj **WordPress Admin** (`wp-admin`).
-2. Idite na **Users → Profile** (Korisnici → Profil).
-3. Skrolujte do sekcije **Application Passwords**.
-4. Unesite naziv (npr. `WP Auto Publisher`) i kliknite **Add New Application Password**.
-5. Sačuvajte generisanu lozinku (npr. `abcd efgh ijkl mnop qrst uvwx`).
+- **Multi-Site & Multi-Page Extraction**: Uses a 3-layer extraction pipeline (`trafilatura` → `readability-lxml` → semantic `BeautifulSoup` fallback) and automatically follows article pagination (`?page=2`, `/2/`, `.page-links`, `rel="next"`) to combine split stories into one post.
+- **Clean WordPress Output**:
+  - Preserves headings (`h2`–`h4`), paragraphs, lists, and formatting.
+  - Strips all external hyperlinks from the article body while keeping the text.
+  - Removes common boilerplate/disclaimers (e.g., *"Disclaimer: This content is intended for entertainment purposes only..."*, *"Read more:"*, *"Related posts:"*).
+  - Automatically detects UTF-8 content to prevent character encoding corruption.
+- **Images & Featured Image Deduplication**: Downloads relevant images, uploads them to the WordPress Media Library, sets the **Featured Image**, and removes the duplicate featured image from the article body.
+- **SEO & Smart Categories**: Generates a clean ~155-character WordPress `excerpt` and supports keyword-based WordPress category rules (e.g. `recipe,kitchen=2;story,family=1`).
+- **Duplicate Protection & Error Resilience**: SQLite database (`data/publisher.db`) normalizes URLs (stripping `utm_*`, `fbclid`, `www`) and hashes article content so duplicates are skipped and failed links are logged without stopping the queue.
+- **1-Click WordPress + SmarterQueue Automation**:
+  - Automatically publishes new links in parallel, scans your live SmarterQueue Queue across all categories, picks the **first next free hourly slot**, and schedules the first half of the article + WordPress link in the **First Comment** (with an optional toggle to include the featured image).
+- **Security Hardening**: SSRF guard blocking private/local IPs, 5 MB HTML / 15 MB image download caps, CSRF Origin checks on local `/api/*` endpoints, and security response headers.
 
 ---
 
-## 2. Instalacija
+## 1. WordPress Setup
 
-Otvorite terminal (PowerShell / CMD) u folderu projekta `wp-auto-publisher`:
+You can authenticate with WordPress using either:
+- **Application Passwords** (built into WordPress under **Users → Profile → Application Passwords**), or
+- **JWT Authentication for WP REST API** (recommended if your hosting provider blocks Basic Auth headers — set `WP_AUTH_MODE=jwt` in `.env`).
+
+---
+
+## 2. Quick Installation (Windows)
+
+1. Install **Python 3.12+** from [python.org](https://www.python.org/downloads/) (make sure **"Add python.exe to PATH"** is checked).
+2. Double-click **`instaliraj.bat`** to create `.venv`, install all dependencies, install Playwright Chromium, and generate `.env`.
+3. Open `.env` and fill in your WordPress credentials:
+   ```env
+   WP_SITE_URL=https://your-site.com
+   WP_USERNAME=your_username
+   WP_APP_PASSWORD=your_application_password_or_jwt_password
+   WP_AUTH_MODE=app_password
+   ```
+4. Double-click **`pokreni.bat`** and open **http://127.0.0.1:5000** in your browser.
+
+---
+
+## 3. Manual Installation (Windows / Linux / macOS)
 
 ```bash
-# 1. Kreirajte virtuelno okruženje
 python -m venv .venv
 
-# 2. Aktivirajte virtuelno okruženje (Windows PowerShell)
-.venv\Scripts\Activate.ps1
-# (Na Linux/Mac: source .venv/bin/activate)
+# Windows:
+.venv\Scripts\activate
+# Linux / macOS:
+# source .venv/bin/activate
 
-# 3. Instalirajte zavisnosti
 pip install -r requirements.txt
+python -m playwright install chromium
+cp .env.example .env
 ```
 
----
-
-## 3. Konfiguracija
-
-Kopirajte `.env.example` u `.env`:
-
+### Run Commands
 ```bash
-copy .env.example .env
-```
-
-Otvorite `.env` i unesite vaše podatke:
-
-```env
-WP_SITE_URL=https://vas-sajt.com
-WP_USERNAME=vas_korisnik
-WP_APP_PASSWORD=xxxx xxxx xxxx xxxx xxxx xxxx
-WP_DEFAULT_STATUS=publish
-WP_DEFAULT_CATEGORY_ID=1
-
-DAILY_LIMIT=10
-PUBLISH_TIMES=08:00,09:30,11:00,12:30,14:00,15:30,17:00,18:30,20:00,21:30
-TIMEZONE=Europe/Belgrade
-```
-
----
-
-## 4. Pokretanje
-
-### Provera konekcije sa WordPress-om
-```bash
+# Test WordPress REST API connection
 python main.py --test-wp
-```
 
-### Pokretanje Web interfejsa i automatskog rasporeda
-```bash
+# Start Web UI + background scheduler
 python main.py
+
+# Start Web UI only (no background scheduler)
+python main.py --no-scheduler
+
+# Publish one queued article and exit (CLI mode)
+python main.py --publish-one
 ```
-
-Zatim u browseru otvorite: **http://127.0.0.1:5000**
-
-### Ostale CLI opcije
-- `python main.py --no-scheduler` — pokreće samo Web UI bez pozadinskog rasporeda.
-- `python main.py --publish-one` — objavljuje jedan sledeći članak iz reda i izlazi (pogodno za eksterni cron / Task Scheduler).
 
 ---
 
-## 5. Pokretanje testova
+## 4. Running Tests
 
 ```bash
-pytest
+pytest -v
 ```
